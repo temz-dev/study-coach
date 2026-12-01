@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Study Coach — paste your lecture notes and get a study plan: topics, key points and study time, built only from what you wrote.">
+  <title>Study Coach — Turn your notes into a study plan</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="wrap">
+      <h1><span class="logo-mark" aria-hidden="true">SC</span> Study Coach</h1>
+      <p class="tagline">Paste your lecture notes. Get a study plan. Learn it.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- ============ Notes intake ============ -->
+    <section class="card" id="intake" aria-labelledby="intake-heading">
+      <h2 id="intake-heading">Your notes</h2>
+      <ol class="how-it-works">
+        <li>Paste or upload notes</li>
+        <li>The Planner splits them into topics</li>
+        <li>Study the plan, in order</li>
+      </ol>
+
+      <label class="field-label" for="notes-input">Lecture notes</label>
+      <textarea id="notes-input" rows="12" placeholder="Paste your lecture notes here — a chapter, a lecture transcript, revision notes…"></textarea>
+      <p class="hint"><span id="word-count">0 words</span> · Headings in your notes (lines starting with #, numbers, or ALL-CAPS) become topic titles.</p>
+
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="build-plan-btn">Build my study plan</button>
+        <button type="button" class="btn" id="sample-notes-btn">Try sample notes</button>
+        <input type="file" id="file-input" class="visually-hidden" accept=".txt,.md,text/plain,text/markdown">
+        <label class="btn btn-file" for="file-input">Upload .txt / .md</label>
+        <button type="button" class="btn btn-quiet" id="clear-btn">Clear</button>
+      </div>
+      <p class="status" id="intake-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- ============ Study plan (rendered by app.js) ============ -->
+    <section id="plan" aria-live="polite">
+      <p class="empty-plan">Your study plan will appear here — paste your notes above and tap “Build my study plan”, or try the sample notes.</p>
+    </section>
+
+    <!-- ============ Extension points: Day 2–3 ============
+         Deliberately a labelled placeholder, not fake functionality.
+         The Quizzer, Grader, Scheduler and flashcards land here. -->
+    <section class="card coming-soon" aria-labelledby="coming-soon-heading">
+      <h2 id="coming-soon-heading">Coming next</h2>
+      <ul>
+        <li><strong>Day 2 — Quizzer:</strong> 5 questions per topic, each citing the exact note sentence it came from. Gemini-powered with an offline template fallback; the UI will say which engine wrote each question.</li>
+        <li><strong>Day 3 — Grader + Scheduler:</strong> instant marking with plain-word explanations, mastery bars per topic, and a spaced-review queue (1–3–7–14 days), saved in your browser.</li>
+        <li><strong>Day 3 — Flashcards:</strong> flip cards generated from the same notes.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="wrap">
+      <p>Study Coach — Zyrelyx Global AI Hackathon entry. Every topic and key point traces to your notes: nothing is invented.</p>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
