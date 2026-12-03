@@ -2,6 +2,7 @@
 
 /* ============================================================================
    Study Coach Agent — Day 1: notes intake + Planner. Day 2: Quizzer.
+   Day 3: Grader + Scheduler + flashcards.
    ----------------------------------------------------------------------------
    What this file does today:
      - Takes raw lecture notes (paste, sample button, or .txt/.md upload).
@@ -10,8 +11,12 @@
        it came from. Template engine by default; Gemini (gemini-3.5-flash)
        when a key is pasted at runtime — the key stays in the browser and
        is never committed to this repo.
-   What it does NOT do yet (Day 3, see the stubs at the bottom):
-     - Grader, Scheduler, flashcards.
+     - Grader: marks every quiz answer instantly (MCQ / true-false exactly,
+       short answers by keyword overlap + a Gemini check when connected)
+       and explains each one in plain words, citing the source sentence.
+     - Scheduler: per-topic mastery bars and a spaced-review queue
+       (1–3–7–14 days), saved in localStorage; the plan exports as .md.
+     - Flashcards: flip cards from the same notes, each with its source.
    Guardrail (the whole product depends on it): every topic, key point and
    quiz question below is extracted from the notes the user pasted. Nothing
    is invented — a topic only exists if its sentences are in the notes, and
@@ -1027,10 +1032,32 @@ function renderTopicCard(topic) {
     card.append(terms);
   }
 
-  const quizBtn = el('button', 'btn btn-quiz', 'Start quiz');
+  // Mastery (Day 3): the bar and the next-review date for this topic,
+  // from attempts saved in localStorage. Nothing yet → an honest label.
+  const record = progressRecord(topic.title);
+  const mastery = masteryFor(record);
+  const masteryBox = el('div', 'mastery');
+  if (mastery === null) {
+    masteryBox.append(el('span', 'mastery-label', 'Not attempted yet'));
+  } else {
+    const bar = el('div', 'mastery-bar');
+    const fill = el('div', `mastery-fill ${mastery < 60 ? 'low' : mastery <= 85 ? 'mid' : 'high'}`);
+    fill.style.width = `${mastery}%`;
+    bar.append(fill);
+    masteryBox.append(bar,
+      el('span', 'mastery-label', `Mastery ${mastery}% · ${reviewLabel(record)}`));
+  }
+  card.append(masteryBox);
+
+  const topicActions = el('div', 'actions');
+  const quizBtn = el('button', 'btn btn-primary btn-quiz', 'Start quiz');
   quizBtn.type = 'button';
   quizBtn.addEventListener('click', () => startQuiz(topic));
-  card.append(quizBtn);
+  const flashBtn = el('button', 'btn btn-flashcards', 'Flashcards');
+  flashBtn.type = 'button';
+  flashBtn.addEventListener('click', () => startFlashcards(topic));
+  topicActions.append(quizBtn, flashBtn);
+  card.append(topicActions);
 
   return card;
 }
@@ -1060,6 +1087,35 @@ function renderPlan(plan, planSection) {
   queue.append(queueList);
   planSection.append(queue);
 
+  // Review queue (Day 3): what the Scheduler says to revisit, from the
+  // attempts saved in localStorage. Due today first, then what's coming up.
+  const review = el('div', 'review-queue');
+  review.append(el('h3', null, 'Review queue'));
+  const attempted = plan.topics.filter((topic) => progressRecord(topic.title));
+  if (attempted.length === 0) {
+    review.append(el('p', 'queue-note',
+      'Finish a quiz and your review queue appears here — weak topics come back tomorrow, strong ones in a week or two.'));
+  } else {
+    const due = attempted.filter((topic) => daysUntil(progressRecord(topic.title).nextReview) <= 0);
+    if (due.length) {
+      review.append(el('p', 'review-due',
+        `Review today: ${due.map((topic) => topic.title).join(', ')}`));
+    } else {
+      review.append(el('p', 'queue-note', 'Nothing due today — you’re on top of it.'));
+    }
+    const upcoming = attempted
+      .filter((topic) => daysUntil(progressRecord(topic.title).nextReview) > 0)
+      .sort((a, b) => progressRecord(a.title).nextReview.localeCompare(progressRecord(b.title).nextReview));
+    if (upcoming.length) {
+      const list = el('ul', 'review-upcoming');
+      for (const topic of upcoming) {
+        list.append(el('li', null, `${topic.title} — ${reviewLabel(progressRecord(topic.title))}`));
+      }
+      review.append(list);
+    }
+  }
+  planSection.append(review);
+
   for (const topic of plan.topics) {
     planSection.append(renderTopicCard(topic));
   }
@@ -1067,18 +1123,28 @@ function renderPlan(plan, planSection) {
   planSection.append(el('p', 'trace-note',
     'Every key point above is a sentence from your notes — nothing invented. ' +
     'Work through the queue in order; each topic builds on the one before it.'));
+
+  const exportActions = el('div', 'actions plan-actions');
+  const exportBtn = el('button', 'btn', 'Export plan (.md)');
+  exportBtn.type = 'button';
+  exportBtn.addEventListener('click', () => exportPlan(plan));
+  exportActions.append(exportBtn);
+  planSection.append(exportActions);
 }
 
 /* ============================================================================
-   Quiz UI — one topic, 5 questions, answers revealed as you go.
+   Quiz UI — one topic, 5 questions, marked as you go.
    ----------------------------------------------------------------------------
-   No scoring here — that is Day 3's Grader. Day 2 shows each question with
-   its source sentence and its engine label, reveals the correct answer
-   after each response, and ends with a plain completion state.
+   Day 3's Grader marks each answer: MCQ / true-false exactly, short
+   answers by keyword overlap (plus a Gemini check when connected). The
+   mark and a plain-words explanation, grounded in the source sentence,
+   appear under each question. Finishing a quiz records the attempt:
+   mastery bars and the review queue update, and the attempt is saved
+   in localStorage so progress survives a reload.
    ========================================================================== */
 
 let currentPlan = null; // the plan on screen (topics + their sentences)
-let currentQuiz = null; // { topic, questions, index, answered, geminiFailed }
+let currentQuiz = null; // { topic, questions, index, answered, geminiFailed, results, correctCount }
 let quizSelected = null; // the option the user picked for this question
 
 function clearQuiz() {
@@ -1111,7 +1177,11 @@ async function startQuiz(topic) {
   } else {
     questions = generateTemplateQuestions(topic, currentPlan ? currentPlan.topics : [topic]);
   }
-  currentQuiz = { topic, questions, index: 0, answered: false, geminiFailed };
+  currentQuiz = {
+    topic, questions, index: 0, answered: false, geminiFailed,
+    results: [], // { question, userAnswer, correct, explanation } per answer
+    correctCount: 0,
+  };
   quizSelected = null;
   renderQuizQuestion();
 }
@@ -1201,54 +1271,63 @@ function renderQuizQuestion() {
   quizSection.append(card);
 }
 
-/** Reveal whether the user's response matches, then show the Next button.
- *  Short answers match on normalised text (Day 3's Grader does the real
- *  marking; Day 2 only checks the words match). */
-function checkQuizAnswer() {
+/** Grade the current question with the Grader and show the mark +
+ *  explanation. Short answers may ask Gemini (one retry, then the
+ *  keyword verdict) — the Check button is disabled while marking so
+ *  a slow answer can't be graded twice. */
+async function checkQuizAnswer() {
   const quiz = currentQuiz;
   if (!quiz || quiz.answered) return;
   const question = quiz.questions[quiz.index];
   const card = document.querySelector('.quiz-card');
   if (!card) return;
 
-  let correct = false;
   let userAnswer = '';
   if (question.type === 'short') {
     const input = card.querySelector('.quiz-short-input');
     userAnswer = input ? input.value.trim() : '';
-    const norm = (t) => t.toLowerCase().replace(/[.!?]+$/, '').trim();
-    correct = userAnswer !== '' &&
-      (norm(userAnswer) === norm(question.answer)
-        || norm(userAnswer).includes(norm(question.answer))
-        || norm(question.answer).includes(norm(userAnswer)));
-    input.disabled = true;
+  } else if (quizSelected === null) {
+    const feedback = card.querySelector('.quiz-feedback');
+    feedback.textContent = 'Pick an answer first.';
+    feedback.className = 'quiz-feedback error';
+    feedback.hidden = false;
+    return;
   } else {
-    if (quizSelected === null) {
-      const feedback = card.querySelector('.quiz-feedback');
-      feedback.textContent = 'Pick an answer first.';
-      feedback.className = 'quiz-feedback error';
-      feedback.hidden = false;
-      return;
-    }
     userAnswer = quizSelected;
-    correct = quizSelected === question.answer;
+  }
+
+  const checkBtn = card.querySelector('.quiz-actions .btn');
+  checkBtn.disabled = true;
+  const feedback = card.querySelector('.quiz-feedback');
+  feedback.textContent = 'Marking…';
+  feedback.className = 'quiz-feedback';
+  feedback.hidden = false;
+
+  const result = await gradeAnswerAsync(question, userAnswer);
+  const correct = result.correct;
+
+  if (question.type === 'short') {
+    const input = card.querySelector('.quiz-short-input');
+    if (input) input.disabled = true;
+  } else {
     card.querySelectorAll('.quiz-option').forEach((button) => {
       button.disabled = true;
       if (button.textContent === question.answer) button.classList.add('correct');
-      if (button.textContent === quizSelected && !correct) button.classList.add('wrong');
+      if (button.textContent === userAnswer && !correct) button.classList.add('wrong');
     });
   }
 
   quiz.answered = true;
-  const feedback = card.querySelector('.quiz-feedback');
-  feedback.textContent = correct
-    ? 'Correct!'
-    : `Not quite — the answer is: ${question.answer}`;
+  quiz.results.push({ question, userAnswer, correct, explanation: result.explanation });
+  if (correct) quiz.correctCount += 1;
+
+  feedback.textContent = result.explanation;
   feedback.className = `quiz-feedback ${correct ? 'ok' : 'error'}`;
   feedback.hidden = false;
 
   const buttons = card.querySelectorAll('.quiz-actions .btn');
   buttons[0].hidden = true; // Check answer
+  checkBtn.disabled = false;
   const nextBtn = buttons[1];
   nextBtn.hidden = false;
   nextBtn.textContent = quiz.index + 1 >= quiz.questions.length
@@ -1260,10 +1339,39 @@ function renderQuizComplete() {
   const quizSection = document.getElementById('quiz');
   quizSection.innerHTML = '';
   const card = el('div', 'quiz-card');
+  const total = quiz.questions.length;
+  const correct = quiz.correctCount;
+  const percent = total ? Math.round((correct / total) * 100) : 0;
+
   card.append(el('h2', null, 'Quiz complete'));
+  card.append(el('p', 'quiz-score', `${correct} of ${total} correct — ${percent}%`));
   card.append(el('p', null,
-    `You’ve worked through all ${quiz.questions.length} questions on “${quiz.topic.title}”. ` +
-    'Come back and retake it to check what stuck.'));
+    percent < 60
+      ? 'Worth another look — this topic is queued for review tomorrow.'
+      : percent <= 85
+        ? 'Solid — this topic comes back for review in 3 days.'
+        : 'Strong — this topic comes back in a week.'));
+
+  const wrong = quiz.results.filter((r) => !r.correct);
+  if (wrong.length) {
+    card.append(el('h3', 'review-heading', 'What to review'));
+    const list = el('ul', 'review-list');
+    for (const item of wrong) {
+      const li = el('li', null, `${item.question.question} — the answer is ${item.question.answer}.`);
+      li.append(document.createElement('br'),
+        document.createTextNode(`From your notes: “${item.question.source}”`));
+      list.append(li);
+    }
+    card.append(list);
+  }
+
+  // Record the attempt: mastery bars and the review queue update, and the
+  // attempt is saved in localStorage so it survives a reload.
+  const record = recordAttempt(quiz.topic.title, percent, correct, total);
+  card.append(el('p', 'quiz-next-review',
+    `Mastery for “${quiz.topic.title}” is now ${record.mastery}%. ` +
+    `Next review: ${formatDateShort(record.nextReview)}.`));
+
   const actions = el('div', 'actions quiz-actions');
   const retakeBtn = el('button', 'btn btn-primary', 'Retake quiz');
   retakeBtn.type = 'button';
@@ -1277,6 +1385,10 @@ function renderQuizComplete() {
   actions.append(retakeBtn, backBtn);
   card.append(actions);
   quizSection.append(card);
+
+  // Refresh the plan so the mastery bars and the review queue show the
+  // new attempt.
+  if (currentPlan) renderPlan(currentPlan, document.getElementById('plan'));
 }
 
 /* ============================================================================
@@ -1314,6 +1426,7 @@ function buildPlanFromInput() {
   }
   currentPlan = plan;
   clearQuiz(); // a stale quiz belongs to the old notes, not the new plan
+  clearFlashcards();
   renderPlan(plan, document.getElementById('plan'));
   setStatus(
     `Plan ready: ${plan.topicCount} topic${plan.topicCount === 1 ? '' : 's'}, ` +
@@ -1363,6 +1476,7 @@ document.addEventListener('DOMContentLoaded', () => {
       showEmptyPlan('Your study plan will appear here — paste your notes above and tap “Build my study plan”, or try the sample notes.');
       setStatus('', '');
       clearQuiz();
+      clearFlashcards();
       textarea.focus();
     });
   document.getElementById('file-input')
@@ -1437,11 +1551,462 @@ function disconnectGemini() {
 }
 
 /* ============================================================================
-   Extension points — Day 3 (stubs only; no fake functionality today)
+   Day 3 — Grader
    ----------------------------------------------------------------------------
-   Day 3 — Grader:     gradeAnswer(question, userAnswer) → correct/wrong +
-                        a 1–2 sentence explanation grounded in the source.
-   Day 3 — Scheduler:  recordAttempt(topicId, score) → review queue with
-                        1–3–7–14 day gaps; mastery % per topic; localStorage.
-   Day 3 — Flashcards: buildFlashcards(topic) → flip cards from the notes.
+   gradeAnswer(question, userAnswer) → { correct, method, explanation }.
+   MCQ and true/false are graded exactly. Short answers are graded by
+   keyword overlap: the answer is right when it names the key words of
+   the expected answer, however it is worded. A borderline short answer
+   (some key words, not most) goes to Gemini when a key is connected —
+   one retry, then the keyword verdict — so a reworded answer is never
+   marked wrong just for different wording. Every explanation is 1–2
+   sentences grounded in the question's source sentence from the notes.
    ========================================================================== */
+
+/** Reduce a word to a light stem so "rises", "rising" and "rise" count
+ *  as the same word, and "supplied" matches "supply". */
+function stemWord(word) {
+  let w = word.toLowerCase();
+  if (w.length > 4 && w.endsWith('ied')) return `${w.slice(0, -3)}y`;
+  if (w.length > 6 && w.endsWith('ment')) w = w.slice(0, -4);
+  else if (w.length > 5 && w.endsWith('ing')) w = w.slice(0, -3);
+  else if (w.length > 4 && w.endsWith('ed')) w = w.slice(0, -2);
+  else if (w.length > 4 && w.endsWith('es')) w = w.slice(0, -2);
+  else if (w.length > 3 && w.endsWith('s')) w = w.slice(0, -1);
+  return w;
+}
+
+/** Two content words match when their stems are equal, or one stem is
+ *  a prefix of the other (at least 3 letters: "ris" covers "rise"). */
+function wordsMatch(a, b) {
+  const sa = stemWord(a);
+  const sb = stemWord(b);
+  if (sa === sb) return true;
+  return (sa.length >= 3 && sb.startsWith(sa)) ||
+    (sb.length >= 3 && sa.startsWith(sb));
+}
+
+/** Fraction of the expected answer's content words the user's answer
+ *  also names (0–1). */
+function keywordOverlap(expected, user) {
+  const expWords = contentWords(expected);
+  if (expWords.length === 0) return 0;
+  const userWords = contentWords(user);
+  let matched = 0;
+  for (const word of expWords) {
+    if (userWords.some((u) => wordsMatch(word, u))) matched += 1;
+  }
+  return matched / expWords.length;
+}
+
+/** Grade one answer. Synchronous; the Gemini check for borderline short
+ *  answers lives in gradeAnswerAsync below. */
+function gradeAnswer(question, userAnswer) {
+  const answer = question.answer;
+  const source = question.source;
+  if (question.type === 'mcq' || question.type === 'tf') {
+    const correct = userAnswer === answer;
+    return {
+      correct,
+      method: 'exact',
+      explanation: correct
+        ? `Correct! Your notes say: “${source}”`
+        : `Not quite — the answer is ${answer}. Your notes say: “${source}”`,
+    };
+  }
+
+  // Short answer.
+  const trimmed = (userAnswer || '').trim();
+  if (!trimmed) {
+    return {
+      correct: false,
+      method: 'keyword',
+      explanation: `You didn’t answer this one — the answer is ${answer}. Your notes say: “${source}”`,
+    };
+  }
+  const overlap = keywordOverlap(answer, trimmed);
+  if (overlap >= 0.6) {
+    return {
+      correct: true,
+      method: 'keyword',
+      overlap,
+      explanation: `Correct — you named the key point: ${answer}. Your notes say: “${source}”`,
+    };
+  }
+  if (overlap <= 0.2) {
+    return {
+      correct: false,
+      method: 'keyword',
+      overlap,
+      explanation: `Not quite — the answer is ${answer}. Your notes say: “${source}”`,
+    };
+  }
+  return {
+    correct: false,
+    method: 'keyword-borderline',
+    overlap,
+    explanation: `Not quite — the answer is ${answer}. Your notes say: “${source}”`,
+  };
+}
+
+/** Ask Gemini whether a short answer matches the expected answer in
+ *  meaning. Returns { match, why } or null (error / bad JSON — retried
+ *  once, then the caller falls back to the keyword verdict). */
+async function geminiGradeShort(question, userAnswer) {
+  const prompt = `You are marking a short quiz answer. The student answered from their own lecture notes. Use only the facts in the source sentence below. Different wording is fine if the meaning matches.
+
+Question: ${question.question}
+Expected answer: ${question.answer}
+Student's answer: ${userAnswer}
+Source sentence from the notes: "${question.source}"
+
+Does the student's answer match the expected answer in meaning? Reply with JSON only, no other text: {"match": true, "why": "one short sentence"} or {"match": false, "why": "one short sentence"}.`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const text = await geminiGenerate(geminiKey, prompt, 512);
+      const jsonText = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const parsed = JSON.parse(jsonText);
+      if (typeof parsed.match !== 'boolean' || typeof parsed.why !== 'string') {
+        throw new Error('Bad Gemini grade JSON');
+      }
+      return { match: parsed.match, why: parsed.why.trim() };
+    } catch (err) {
+      // Retry once, then fall back to the keyword verdict.
+    }
+  }
+  return null;
+}
+
+/** Grade with the Gemini check for borderline short answers. Everything
+ *  else is decided by gradeAnswer alone — no network call is made for
+ *  MCQ, true/false, or clear-cut short answers. */
+async function gradeAnswerAsync(question, userAnswer) {
+  const base = gradeAnswer(question, userAnswer);
+  if (question.type !== 'short' || base.method !== 'keyword-borderline') return base;
+  if (geminiConnected && geminiKey) {
+    const gem = await geminiGradeShort(question, userAnswer);
+    if (gem) {
+      return {
+        correct: gem.match,
+        method: 'gemini',
+        explanation: gem.match
+          ? `Correct — ${gem.why} Your notes say: “${question.source}”`
+          : `Not quite — ${gem.why} The answer is ${question.answer}. Your notes say: “${question.source}”`,
+      };
+    }
+  }
+  // No Gemini verdict: be lenient on a near-miss (half the key words).
+  const lenient = base.overlap >= 0.5;
+  return {
+    ...base,
+    correct: lenient,
+    method: 'keyword',
+    explanation: lenient
+      ? `Correct — you named the key point: ${question.answer}. Your notes say: “${question.source}”`
+      : base.explanation,
+  };
+}
+
+/* ============================================================================
+   Day 3 — Scheduler (spaced repetition) + progress persistence
+   ----------------------------------------------------------------------------
+   recordAttempt(topicId, score) stores an attempt and works out the next
+   review: under 60% → tomorrow; 60–85% → in 3 days; over 85% → in 7
+   days, then 14 on the next strong attempt. Mastery % is the weighted
+   recent score (each older attempt counts half as much). Attempts live
+   in localStorage under study-coach-progress-v1, so progress survives
+   a reload; a bad or missing store simply starts fresh.
+   ========================================================================== */
+
+const PROGRESS_STORAGE = 'study-coach-progress-v1';
+let progressCache = null;
+
+/** Today's date as a local YYYY-MM-DD string. */
+function todayStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** A YYYY-MM-DD string, n days after the given YYYY-MM-DD string. */
+function addDaysStr(dateStr, days) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const date = new Date(y, m - 1, d + days);
+  return todayStrFor(date);
+}
+
+function todayStrFor(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** Whole days from today until a YYYY-MM-DD string (0 = today, <0 = overdue). */
+function daysUntil(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const target = new Date(y, m - 1, d);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((target - today) / 86400000);
+}
+
+/** "Fri 5 Dec" for a YYYY-MM-DD string. */
+function formatDateShort(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-GB',
+    { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+/** Load the saved progress ({ attempts: { topicId: record } }). A missing
+ *  or corrupted store starts fresh — the app never dies on bad storage. */
+function loadProgress() {
+  if (progressCache) return progressCache;
+  try {
+    const raw = localStorage.getItem(PROGRESS_STORAGE);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object' && parsed.attempts
+      && typeof parsed.attempts === 'object') {
+      progressCache = parsed;
+    } else {
+      progressCache = { attempts: {} };
+    }
+  } catch (err) {
+    progressCache = { attempts: {} };
+  }
+  return progressCache;
+}
+
+function saveProgress(progress) {
+  progressCache = progress;
+  try {
+    localStorage.setItem(PROGRESS_STORAGE, JSON.stringify(progress));
+  } catch (err) {
+    // Private mode / storage blocked: progress keeps working in memory.
+  }
+}
+
+/** The saved record for a topic title (the topic's stable id), or null. */
+function progressRecord(topicId) {
+  const progress = loadProgress();
+  return progress.attempts[topicId] || null;
+}
+
+/** Mastery % for a record: the weighted recent score, each older attempt
+ *  counting half as much. Null when the topic has never been attempted. */
+function masteryFor(record) {
+  if (!record || !Array.isArray(record.attempts) || record.attempts.length === 0) {
+    return null;
+  }
+  let weighted = 0;
+  let weightSum = 0;
+  let weight = 1;
+  for (let i = record.attempts.length - 1; i >= 0; i--) {
+    weighted += record.attempts[i].score * weight;
+    weightSum += weight;
+    weight *= 0.5;
+  }
+  return Math.round(weighted / weightSum);
+}
+
+/** Plain-words review status for a record ("Review today", "Review in
+ *  3 days (Fri 5 Dec)", "Not attempted yet"). */
+function reviewLabel(record) {
+  if (!record) return 'Not attempted yet';
+  const n = daysUntil(record.nextReview);
+  if (n <= 0) return 'Review today';
+  if (n === 1) return `Review tomorrow (${formatDateShort(record.nextReview)})`;
+  return `Review in ${n} days (${formatDateShort(record.nextReview)})`;
+}
+
+/** Record a finished quiz on a topic. score is 0–100. Returns the
+ *  updated record (mastery + next review included). */
+function recordAttempt(topicId, score, correct, total) {
+  const progress = loadProgress();
+  const record = progress.attempts[topicId] || { attempts: [], intervalDays: 0 };
+  record.attempts.push({ date: todayStr(), score, correct, total });
+  if (score < 60) {
+    record.intervalDays = 1;
+  } else if (score <= 85) {
+    record.intervalDays = 3;
+  } else {
+    record.intervalDays = (record.intervalDays === 7 ? 14 : 7);
+  }
+  record.nextReview = addDaysStr(todayStr(), record.intervalDays);
+  record.mastery = masteryFor(record);
+  progress.attempts[topicId] = record;
+  saveProgress(progress);
+  return record;
+}
+
+/* ============================================================================
+   Day 3 — Export plan (.md download)
+   ========================================================================== */
+
+/** The plan as Markdown: today's queue with mastery and review dates,
+ *  the review queue, then every topic with its summary, key points and
+ *  progress. */
+function planMarkdown(plan) {
+  const lines = [];
+  lines.push('# Study plan', '');
+  lines.push(`Built from your notes · ${todayStr()}`, '');
+  lines.push('## Today’s queue', '');
+  for (const topic of plan.topics) {
+    const record = progressRecord(topic.title);
+    const mastery = masteryFor(record);
+    lines.push(`- ${topic.title} — ≈ ${topic.minutes} min` +
+      (mastery === null ? '' : ` — mastery ${mastery}% — ${reviewLabel(record)}`));
+  }
+  lines.push('', '## Review queue', '');
+  const due = plan.topics.filter((topic) => {
+    const record = progressRecord(topic.title);
+    return record && daysUntil(record.nextReview) <= 0;
+  });
+  lines.push(due.length
+    ? `- Review today: ${due.map((topic) => topic.title).join(', ')}`
+    : '- Nothing due today.');
+  for (const topic of plan.topics) {
+    const record = progressRecord(topic.title);
+    if (record && daysUntil(record.nextReview) > 0) {
+      lines.push(`- ${topic.title} — ${reviewLabel(record)}`);
+    }
+  }
+  lines.push('');
+  for (const topic of plan.topics) {
+    lines.push(`## ${topic.order}. ${topic.title} (≈ ${topic.minutes} min)`, '');
+    lines.push(topic.summary, '');
+    lines.push('Key points:', '');
+    for (const point of topic.keyPoints) lines.push(`- ${point}`);
+    const record = progressRecord(topic.title);
+    if (record) {
+      lines.push('',
+        `Mastery: ${masteryFor(record)}% (${record.attempts.length} ` +
+        `attempt${record.attempts.length === 1 ? '' : 's'}) · ` +
+        `Next review: ${formatDateShort(record.nextReview)}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+/** Download the plan as study-plan.md. */
+function exportPlan(plan) {
+  const blob = new Blob([planMarkdown(plan)], { type: 'text/markdown' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'study-plan.md';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ============================================================================
+   Day 3 — Flashcards
+   ----------------------------------------------------------------------------
+   buildFlashcards(topic) turns the topic's quiz questions into flip
+   cards: the question on the front, the answer on the back, each card
+   carrying its source sentence from the notes. The cards come from the
+   same template engine as the quiz, so nothing is invented and a card
+   only exists if its sentence is in the notes.
+   ========================================================================== */
+
+function buildFlashcards(topic, allTopics) {
+  const questions = generateTemplateQuestions(topic, allTopics);
+  return questions.map((q) => ({
+    front: q.question,
+    back: q.answer,
+    source: q.source,
+    type: q.type,
+  }));
+}
+
+let currentFlashcards = null; // { topic, cards, index, flipped }
+
+function clearFlashcards() {
+  currentFlashcards = null;
+  const section = document.getElementById('flashcards');
+  if (section) section.innerHTML = '';
+}
+
+function startFlashcards(topic) {
+  const cards = buildFlashcards(topic, currentPlan ? currentPlan.topics : [topic]);
+  currentFlashcards = { topic, cards, index: 0, flipped: false };
+  renderFlashcards();
+  document.getElementById('flashcards').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderFlashcards() {
+  const section = document.getElementById('flashcards');
+  section.innerHTML = '';
+  const fc = currentFlashcards;
+  if (!fc || fc.cards.length === 0) {
+    section.append(el('p', 'empty-plan',
+      'No flashcards could be made for this topic — it may be too short. Try a topic with a few full sentences.'));
+    return;
+  }
+  const card = fc.cards[fc.index];
+
+  const wrap = el('div', 'flashcard-wrap');
+  wrap.append(el('h2', null, `Flashcards: ${fc.topic.title}`));
+  wrap.append(el('p', 'quiz-progress', `Card ${fc.index + 1} of ${fc.cards.length}`));
+
+  const flash = el('div', 'flashcard');
+  flash.tabIndex = 0;
+  flash.setAttribute('role', 'button');
+  flash.setAttribute('aria-label', 'Flashcard — activate to flip');
+  const inner = el('div', 'flashcard-inner');
+  const front = el('div', 'flashcard-face flashcard-front');
+  front.append(el('p', 'flashcard-label', 'Question'),
+    el('p', 'flashcard-text', card.front));
+  const back = el('div', 'flashcard-face flashcard-back');
+  back.append(el('p', 'flashcard-label', 'Answer'),
+    el('p', 'flashcard-text', card.back),
+    el('p', 'source-line', `From your notes: “${card.source}”`));
+  inner.append(front, back);
+  flash.append(inner);
+
+  const actions = el('div', 'actions quiz-actions');
+  const flipBtn = el('button', 'btn', 'Show answer');
+  flipBtn.type = 'button';
+  const flip = () => {
+    fc.flipped = !fc.flipped;
+    flash.classList.toggle('flipped', fc.flipped);
+    flipBtn.textContent = fc.flipped ? 'Show question' : 'Show answer';
+  };
+  flipBtn.addEventListener('click', flip);
+  flash.addEventListener('click', flip);
+  flash.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      flip();
+    }
+  });
+  const prevBtn = el('button', 'btn', 'Previous');
+  prevBtn.type = 'button';
+  prevBtn.disabled = fc.index === 0;
+  prevBtn.addEventListener('click', () => {
+    fc.index -= 1;
+    fc.flipped = false;
+    renderFlashcards();
+  });
+  const nextBtn = el('button', 'btn btn-primary',
+    fc.index + 1 >= fc.cards.length ? 'Back to plan' : 'Next card');
+  nextBtn.type = 'button';
+  nextBtn.addEventListener('click', () => {
+    if (fc.index + 1 >= fc.cards.length) {
+      clearFlashcards();
+      document.getElementById('plan').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      fc.index += 1;
+      fc.flipped = false;
+      renderFlashcards();
+    }
+  });
+  actions.append(flipBtn, prevBtn, nextBtn);
+  wrap.append(flash, actions);
+  section.append(wrap);
+}

@@ -13,6 +13,7 @@
   --accent-dark: #14663c;
   --accent-soft: #e3f2e9;
   --danger: #b3261e;
+  --warn: #b26a00;
   --radius: 12px;
   --shadow: 0 1px 3px rgba(20, 40, 28, 0.08), 0 4px 14px rgba(20, 40, 28, 0.06);
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -355,18 +356,166 @@ input:focus-visible {
   margin: 20px 0;
 }
 
-/* ---------- Coming soon ---------- */
+/* ---------- Mastery bars & review queue (Day 3) ---------- */
 
-.coming-soon { color: var(--muted); }
+.mastery {
+  margin-top: 14px;
+}
 
-.coming-soon ul {
-  margin: 0;
+.mastery-label {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.mastery-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.mastery-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.mastery-fill.mid { background: var(--warn); }
+.mastery-fill.low { background: var(--danger); }
+
+.review-queue {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 18px;
+  margin: 12px 0 20px;
+}
+
+.review-queue h3 {
+  margin: 0 0 2px;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-dark);
+}
+
+.review-due {
+  margin: 6px 0 0;
+  font-weight: 700;
+  color: var(--accent-dark);
+}
+
+.review-upcoming {
+  margin: 8px 0 0;
   padding-left: 20px;
 }
 
-.coming-soon li { padding: 3px 0; }
+.review-upcoming li { padding: 2px 0; }
 
-.coming-soon strong { color: var(--text); }
+.plan-actions { margin: 4px 0 20px; }
+
+/* ---------- Quiz score & review list (Day 3) ---------- */
+
+.quiz-score {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+.review-heading {
+  margin: 16px 0 6px;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.review-list {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.review-list li { padding: 4px 0; }
+
+.quiz-next-review {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+/* ---------- Flashcards (Day 3) ---------- */
+
+.flashcard-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 20px 22px;
+  margin: 20px 0;
+  overflow-wrap: anywhere;
+}
+
+.flashcard-wrap h2 { margin-bottom: 4px; }
+
+.flashcard {
+  perspective: 1200px;
+  margin: 6px 0 14px;
+  cursor: pointer;
+}
+
+.flashcard:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+.flashcard-inner {
+  display: grid;
+  transition: transform 0.45s ease;
+  transform-style: preserve-3d;
+}
+
+.flashcard.flipped .flashcard-inner { transform: rotateY(180deg); }
+
+.flashcard-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  min-height: 150px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.flashcard-front { background: var(--accent-soft); }
+
+.flashcard-back {
+  background: var(--surface-muted);
+  transform: rotateY(180deg);
+}
+
+.flashcard-label {
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.flashcard-text {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 600;
+}
+
+.flashcard-back .source-line { margin: 10px 0 0; }
 
 /* ---------- Footer ---------- */
 
@@ -396,9 +545,7 @@ input:focus-visible {
 
 /* ---------- Quiz ---------- */
 
-.btn-quiz {
-  margin-top: 14px;
-}
+.btn-quiz { margin-top: 0; }
 
 .quiz-card {
   background: var(--surface);
@@ -544,6 +691,6 @@ input:focus-visible {
   .actions .btn { flex: 1 1 100%; text-align: center; }
   .topic-card { padding: 14px 16px; }
   .quiz-card { padding: 16px; }
+  .flashcard-wrap { padding: 16px; }
   .quiz-option { padding: 12px 14px; }
-  .btn-quiz { width: 100%; }
 }

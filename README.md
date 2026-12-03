@@ -8,21 +8,23 @@ Study Coach is an AI study agent: it splits your notes into topics, builds a
 study plan with time estimates, writes quizzes **from your notes**, marks your
 answers, explains mistakes, and tracks mastery per topic with spaced review.
 
-> **Day 2 status (Wed 2 Dec 2026):** the Quizzer is done and verified.
-> "Start quiz" on any topic card gives 5 questions, each with its exact
-> source sentence from your notes and an engine label (Template or Gemini).
-> The Gemini key field is live ("Connect Gemini", `gemini-3.5-flash`) with
-> an offline template fallback. The Grader + Scheduler + flashcards land
-> Thu 3 Dec.
+> **Day 3 status (Thu 3 Dec 2026):** the Grader, Scheduler and flashcards
+> are done and verified. Every quiz answer is marked instantly with a
+> plain-words explanation citing the source sentence; each topic card
+> shows a mastery bar and next-review date; the review queue follows
+> the 1–3–7–14 day spaced-repetition rules and is saved in localStorage;
+> the plan exports as `.md`; and every topic has flip flashcards built
+> from the same notes. Short answers are graded by keyword overlap, with
+> a Gemini check for borderline answers when a key is connected.
 
 ## The 2-minute demo loop
 
 1. Paste notes (or tap **Try sample notes** / **Try demand & supply notes**) → the Planner splits them into topics.
 2. A study plan appears: topics in order, estimated minutes each, today's queue.
-3. **Start quiz** → 5 questions on the topic, mixed types (MCQ, true/false, short answer). Every question shows "From your notes: …" with the exact source sentence and a Template/Gemini badge. Answer → the correct answer is revealed; no score yet — marking is Day 3's Grader.
-4. Answer → the Grader marks instantly and explains each wrong answer in plain words. *(Day 3)*
-5. Mastery bars update; the Scheduler queues weak topics for review tomorrow (1–3–7–14 day gaps). *(Day 3)*
-6. **Flashcards** tab: flip cards generated from the same notes. *(Day 3)*
+3. **Start quiz** → 5 questions on the topic, mixed types (MCQ, true/false, short answer). Every question shows "From your notes: …" with the exact source sentence and a Template/Gemini badge. Answer → the Grader marks instantly and explains each answer in plain words, citing the source.
+4. Mastery bars update; the Scheduler queues weak topics for review tomorrow (1–3–7–14 day gaps), saved in your browser.
+5. **Flashcards** tab: flip cards generated from the same notes, each with its source sentence.
+6. **Export plan (.md)** downloads the plan with mastery and review dates.
 
 ## The four agents
 
@@ -30,8 +32,8 @@ answers, explains mistakes, and tracks mastery per topic with spaced review.
 |---|---|---|
 | **Planner** ✅ Day 1 | Raw notes → topics + plan | Headings become topic titles; sentence segmentation + keyword frequency for boundaries. Every topic traces to a passage in the notes. |
 | **Quizzer** ✅ Day 2 | One topic → 5 questions | Template engine (generic rules: definition, change, consequence, why, cause, convert, where-from, cloze, true/false) with distractors drawn only from the notes; Gemini `gemini-3.5-flash` with a strict "only use these passages" prompt when a key is connected. Every question carries its source sentence and an engine label (Template / Gemini). |
-| **Grader** — Day 3 | Answers → marks + explanations | MCQ / true-false graded exactly; short answers by keyword overlap + a Gemini check when available. |
-| **Scheduler** — Day 3 | Attempt history → review queue | Wrong or <60% → tomorrow; 60–85% → 3 days; >85% → 7 days, then 14. Stored in `localStorage`. |
+| **Grader** ✅ Day 3 | Answers → marks + explanations | MCQ / true-false graded exactly; short answers by keyword overlap + a Gemini check for borderline answers when available. |
+| **Scheduler** ✅ Day 3 | Attempt history → review queue | Wrong or <60% → tomorrow; 60–85% → 3 days; >85% → 7 days, then 14. Mastery % = weighted recent score. Stored in `localStorage`; plan exports as `.md`. |
 
 ## The guardrail: nothing invented
 
@@ -59,10 +61,10 @@ Or open `index.html` directly in a browser.
 ```
 index.html   — page structure: notes intake, Gemini card, plan output, quiz, "coming next" panel
 styles.css   — all styling; vanilla CSS, no frameworks, mobile-friendly
-app.js       — Planner + Quizzer (template + Gemini) + rendering + intake wiring; Day 3 stubs at the bottom
+app.js       — Planner + Quizzer (template + Gemini) + Grader + Scheduler + flashcards + rendering + intake wiring
 README.md    — this file
 LICENCE      — MIT
-screenshots/ — day1-*.png, day2-*.png (desktop + mobile, verified by eye)
+screenshots/ — day1-*.png, day2-*.png, day3-*.png (desktop + mobile, verified by eye)
 ```
 
 ## How the Planner works
@@ -124,6 +126,21 @@ screenshots/ — day1-*.png, day2-*.png (desktop + mobile, verified by eye)
    (the one miss: the Glucose question loses its slot to the topic's
    definition question). Exact stem wording differs — answers and
    sources are what must match.
+
+## How the Grader works (Day 3)
+
+1. **MCQ and true/false are graded exactly** — the picked option must equal the answer.
+2. **Short answers are graded by keyword overlap.** The answer is right when it names the key words of the expected answer, however it is worded: a light stemmer treats "rises", "rising" and "rise" as the same word, so a correctly reworded answer passes. At least 60% of the expected answer's content words must be named; 20% or fewer is wrong.
+3. **Borderline short answers (20–60%) go to Gemini when a key is connected** — "does this answer match the expected answer in meaning?" with the source sentence in the prompt. One retry, then the keyword verdict. Without a key, a near-miss (half the key words) is marked right.
+4. **Every mark comes with a 1–2 sentence explanation** grounded in the question's source sentence from the notes — wrong answers always show the correct answer and the source. The quiz ends with a per-topic score ("4 of 5 correct — 80%") and a "What to review" list of the misses.
+
+## How the Scheduler + flashcards work (Day 3)
+
+1. **Each finished quiz records an attempt** (score, date) per topic, keyed by topic title, in `localStorage` (`study-coach-progress-v1`) — progress survives a reload and a plan rebuild of the same notes.
+2. **Mastery % is the weighted recent score** — each older attempt counts half as much as the one after it. Topic cards show the bar (green ≥85%, amber 60–85%, red <60%) and the next-review date.
+3. **Review queue follows the 1–3–7–14 rules:** under 60% → tomorrow; 60–85% → in 3 days; over 85% → in 7 days, then 14 on the next strong attempt. "Review today" lists what's due; the rest shows its date.
+4. **Export plan (.md)** downloads the plan with mastery, review dates and every topic's key points.
+5. **Flashcards** come from the same template questions as the quiz: the question on the front, the answer on the back, each card carrying its source sentence. Click (or Enter/Space) to flip; Previous/Next steps through the deck.
 
 ## Privacy
 
