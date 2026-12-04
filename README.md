@@ -59,7 +59,7 @@ Or open `index.html` directly in a browser.
 ## Project structure
 
 ```
-index.html   — page structure: notes intake, Gemini card, plan output, quiz, "coming next" panel
+index.html   — page structure: notes intake, Gemini card, plan output, quiz, flashcards
 styles.css   — all styling; vanilla CSS, no frameworks, mobile-friendly
 app.js       — Planner + Quizzer (template + Gemini) + Grader + Scheduler + flashcards + rendering + intake wiring
 README.md    — this file
@@ -85,7 +85,7 @@ screenshots/ — day1-*.png, day2-*.png, day3-*.png (desktop + mobile, verified 
    Keyword extraction is Unicode-aware, so notes in other languages
    (e.g. French) work too. A repeated heading ("Introduction" twice) is
    shown as "Introduction (2)" so the plan stays unambiguous.
-4. **Order** is document order — notes are normally written prerequisites-first.
+5. **Order** is document order — notes are normally written prerequisites-first.
 
 ## How the Quizzer works (Day 2)
 

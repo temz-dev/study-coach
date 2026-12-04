@@ -794,11 +794,26 @@ function generateTemplateQuestions(topic, allTopics) {
   const best = topic.sentences
     .map((sentence) => bestQuestionForSentence(sentence, topic, allTopics, topicFreq))
     .filter(Boolean);
-  const used = new Set(); // question texts already picked
+  const usedTexts = new Set(); // question texts already picked
+  const usedTyped = new Set(); // (type + question text) already picked
   const picked = [];
   const take = (q) => {
-    if (q && !used.has(q.question)) {
-      used.add(q.question);
+    if (q && !usedTexts.has(q.question)) {
+      usedTexts.add(q.question);
+      usedTyped.add(`${q.type}:${q.question}`);
+      picked.push(q);
+      return true;
+    }
+    return false;
+  };
+  // Last resort for very short topics: the same stem asked in a
+  // different form (a cloze as a typed answer as well as multiple-choice).
+  // Only used when no fresh stem exists, so a normal topic never shows
+  // the same question twice.
+  const takeReuse = (q) => {
+    if (q && !usedTyped.has(`${q.type}:${q.question}`)) {
+      usedTyped.add(`${q.type}:${q.question}`);
+      usedTexts.add(q.question);
       picked.push(q);
       return true;
     }
@@ -838,10 +853,13 @@ function generateTemplateQuestions(topic, allTopics) {
   }
 
   // Top up: any remaining candidate, in document order, until 5.
+  // First pass: fresh stems only. Second pass (short topics only): a
+  // stem reused in a different form, so a one-sentence topic still
+  // fills all five slots.
   if (picked.length < QUIZ_QUESTIONS_PER_TOPIC) {
+    const topUpCandidates = [];
     for (const sentence of topic.sentences) {
-      if (picked.length >= QUIZ_QUESTIONS_PER_TOPIC) break;
-      const candidates = [
+      topUpCandidates.push(
         definitionQuestion(sentence, topic, allTopics),
         changeQuestion(sentence),
         consequenceQuestion(sentence, topic, allTopics),
@@ -853,10 +871,16 @@ function generateTemplateQuestions(topic, allTopics) {
         shortClozeQuestion(sentence, topicFreq),
         tfQuestion(sentence, topic, allTopics, topicFreq, false),
         tfQuestion(sentence, topic, allTopics, topicFreq, true),
-      ];
-      for (const q of candidates) {
+      );
+    }
+    for (const q of topUpCandidates) {
+      if (picked.length >= QUIZ_QUESTIONS_PER_TOPIC) break;
+      take(q);
+    }
+    if (picked.length < QUIZ_QUESTIONS_PER_TOPIC) {
+      for (const q of topUpCandidates) {
         if (picked.length >= QUIZ_QUESTIONS_PER_TOPIC) break;
-        take(q);
+        takeReuse(q);
       }
     }
   }
